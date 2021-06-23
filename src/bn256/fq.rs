@@ -5,12 +5,47 @@ use core::ops::{Add, Mul, Neg, Sub};
 use rand::RngCore;
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption};
 
-#[cfg(feature = "bits")]
-use ff::{FieldBits, PrimeFieldBits};
-
 use crate::arithmetic::{adc, mac, sbb, BaseExt};
 
-// -((2**256) mod q) mod q
+#[derive(Clone, Copy, Eq)]
+pub struct Fq(pub(crate) [u64; 4]);
+
+/// Constant representing the modulus
+/// q = 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47
+pub const MODULUS: Fq = Fq([
+    0x3c208c16d87cfd47,
+    0x97816a916871ca8d,
+    0xb85045b68181585d,
+    0x30644e72e131a029,
+]);
+
+/// INV = -(q^{-1} mod 2^64) mod 2^64
+const INV: u64 = 0x87d20782e4866389;
+
+/// R = 2^256 mod q
+const R: Fq = Fq([
+    0xd35d438dc58f0d9d,
+    0x0a78eb28f5c70b3d,
+    0x666ea36f7879462c,
+    0x0e0a77c19a07df2f,
+]);
+
+/// R^2 = 2^512 mod q
+const R2: Fq = Fq([
+    0xf32cfc5b538afa89,
+    0xb5e71911d44501fb,
+    0x47ab1eff0a417ff6,
+    0x06d89f71cab8351f,
+]);
+
+/// R^3 = 2^768 mod q
+const R3: Fq = Fq([
+    0xb1cd6dafda1530df,
+    0x62f210e6a7283db6,
+    0xef7f0b0c0ada0afb,
+    0x20fd6e902d592544,
+]);
+
 pub const NEGATIVE_ONE: Fq = Fq([
     0x974bc177a0000006,
     0xf13771b2da58a367,
@@ -18,24 +53,21 @@ pub const NEGATIVE_ONE: Fq = Fq([
     0x2259d6b14729c0fa,
 ]);
 
-/// This represents an element of $\mathbb{F}_q$ where
-///
-/// `q = 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47`
-///
-/// is the base field of the Vesta curve.
-// The internal representation of this type is four 64-bit unsigned
-// integers in little-endian order. `Fq` values are always in
-// Montgomery form; i.e., Fq(a) = aR mod q, with R = 2^256.
-#[derive(Clone, Copy, Eq)]
-pub struct Fq(pub(crate) [u64; 4]);
+const GENERATOR: Fq = Fq::from_raw([0x02, 0x00, 0x00, 0x00]);
+
+const S: u32 = 1;
+
+const ROOT_OF_UNITY: Fq = Fq::from_raw([0x01, 0x00, 0x00, 0x00]);
+
+const DELTA: Fq = Fq::from_raw([0x01, 0x00, 0x00, 0x00]);
 
 impl ::std::fmt::Display for Fq {
-    fn fmt(&self, f: &mut ::std::fmt::Formatter) -> ::std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let tmp = self.to_bytes();
         write!(f, "0x")?;
-        for i in self.0.iter().rev() {
-            write!(f, "{:016x}", *i)?;
+        for &b in tmp.iter().rev() {
+            write!(f, "{:02x}", b)?;
         }
-
         Ok(())
     }
 }
@@ -48,6 +80,13 @@ impl fmt::Debug for Fq {
             write!(f, "{:02x}", b)?;
         }
         Ok(())
+    }
+}
+
+impl Default for Fq {
+    #[inline]
+    fn default() -> Self {
+        Self::zero()
     }
 }
 
@@ -115,15 +154,6 @@ impl ConditionallySelectable for Fq {
     }
 }
 
-/// Constant representing the modulus
-/// q = 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47
-pub const MODULUS: Fq = Fq([
-    0x3c208c16d87cfd47,
-    0x97816a916871ca8d,
-    0xb85045b68181585d,
-    0x30644e72e131a029,
-]);
-
 impl Neg for Fq {
     type Output = Fq;
 
@@ -162,55 +192,6 @@ impl<'a, 'b> Mul<&'b Fq> for &'a Fq {
 
 impl_binops_additive!(Fq, Fq);
 impl_binops_multiplicative!(Fq, Fq);
-
-/// INV = -(q^{-1} mod 2^64) mod 2^64
-const INV: u64 = 0x87d20782e4866389;
-
-/// R = 2^256 mod q
-const R: Fq = Fq([
-    0xd35d438dc58f0d9d,
-    0x0a78eb28f5c70b3d,
-    0x666ea36f7879462c,
-    0x0e0a77c19a07df2f,
-]);
-
-/// R^2 = 2^512 mod q
-const R2: Fq = Fq([
-    0xf32cfc5b538afa89,
-    0xb5e71911d44501fb,
-    0x47ab1eff0a417ff6,
-    0x06d89f71cab8351f,
-]);
-
-/// R^3 = 2^768 mod q
-const R3: Fq = Fq([
-    0xb1cd6dafda1530df,
-    0x62f210e6a7283db6,
-    0xef7f0b0c0ada0afb,
-    0x20fd6e902d592544,
-]);
-
-/// `GENERATOR = 2 mod q` is a generator of the `q - 1` order multiplicative
-/// subgroup, or in other words a primitive root of the field.
-const GENERATOR: Fq = Fq::from_raw([
-    0x0000_0000_0000_0002,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0000_0000,
-]);
-
-const S: u32 = 1;
-
-const ROOT_OF_UNITY: Fq = Fq::from_raw([0x01, 0x00, 0x00, 0x00]);
-
-const DELTA: Fq = Fq::from_raw([0x01, 0x00, 0x00, 0x00]);
-
-impl Default for Fq {
-    #[inline]
-    fn default() -> Self {
-        Self::zero()
-    }
-}
 
 impl Fq {
     pub fn legendre(&self) -> LegendreSymbol {
