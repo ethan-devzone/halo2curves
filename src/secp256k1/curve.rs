@@ -43,6 +43,8 @@ const SECP_GENERATOR_Y: Fp = Fp::from_raw([
     0x5DA4FBFC0E1108A8,
     0x483ADA7726A3C465,
 ]);
+
+const SECP_A: Fp = Fp::from_raw([0, 0, 0, 0]);
 const SECP_B: Fp = Fp::from_raw([7, 0, 0, 0]);
 
 use crate::{
@@ -59,6 +61,7 @@ new_curve_impl!(
     Fp,
     Fq,
     (SECP_GENERATOR_X,SECP_GENERATOR_Y),
+    SECP_A,
     SECP_B,
     "secp256k1",
 );
